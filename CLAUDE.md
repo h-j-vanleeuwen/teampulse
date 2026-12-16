@@ -71,7 +71,12 @@ supabase/
 - **Navigation inter-modules sans import circulaire** : utiliser `window.showPage()`
   plutôt qu'importer depuis `app.js`
 - **Deux formats de réponses en base** : ancien `{42: 3}` (nombre) et nouveau
-  `{42: {score: 3, comment: "..."}}` — `calcScores()` gère les deux
+  `{42: {score: 3, comment: "..."}}` — `calcScores()` gère les deux.
+  Variante "Je ne peux pas répondre" : `{42: {score: null, na: true, comment: "..."}}`
+  (commentaire obligatoire, exclue des moyennes et de l'email individuel).
+  Utiliser `parseAnswer()` (`pyramid.js`) pour lire une réponse → `{score, na, comment}`
+- **Export PDF individuel** : `results.js` génère de vrais PDF via jsPDF (+ JSZip pour
+  "Exporter tous"), chargés à la demande depuis jsdelivr — polices Latin-1 uniquement (`pdfText()`)
 - **Pyramide** : `PYRAMID_APEX_BOTTOM = 0.38` dans `results.js` contrôle la largeur
   de la base de l'apex — ne pas descendre sous 0.34 (contenu coupé)
 - **Export PDF** : `window.exportPDF` appelle simplement `window.print()` ; le CSS gère

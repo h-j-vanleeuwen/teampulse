@@ -1,7 +1,7 @@
 import { getResponses, getQOrder, setQOrder } from './api.js';
 import { Qs, CAT, COL } from './config.js';
 import { state } from './state.js';
-import { buildPyramidData, calcScores } from './pyramid.js';
+import { buildPyramidData, calcScores, parseAnswer } from './pyramid.js';
 import { t, getCat, getQs } from './i18n.js';
 
 // Snapshot of the currently rendered round, so the pyramid modal can rebuild
@@ -85,13 +85,56 @@ function dispBadge(d) {
   return `<span class="disp-badge disp-bad">${t('disp.divergent')}</span>`;
 }
 
-function buildAliasMap(responses) {
-  const names = [...new Set(responses.map(r => `${r.first_name} ${r.last_name}`))].sort();
-  return Object.fromEntries(names.map((n, i) => [n, `Participant ${String.fromCharCode(65 + i)}`]));
+const PDF_ICON = '<svg class="pdf-icon" viewBox="0 0 16 16" width="12" height="12" aria-hidden="true"><path d="M4 1h5.5L13 4.5V14a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V2a1 1 0 0 1 1-1z" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M9.5 1v3.5H13" fill="none" stroke="currentColor" stroke-width="1.3"/><path d="M5.5 9h5M5.5 11.5h5" stroke="currentColor" stroke-width="1.3"/></svg>';
+
+function fullName(r) {
+  return `${r.first_name || ''} ${r.last_name || ''}`.trim() || '-';
+}
+
+function scoreLabel(score) {
+  const keys = ['survey.never', 'survey.rarely', 'survey.occasionally', 'survey.mostofthetime', 'survey.always'];
+  return keys[score - 1] ? t(keys[score - 1]) : '';
+}
+
+// Short HTML badge for one parsed answer: "4/5" or "N/A".
+function answerBadge(p) {
+  if (p.na) return `<span class="allresp-p-score allresp-p-na" title="${escapeHtml(t('results.na'))}">${t('results.na_short')}</span>`;
+  return `<span class="allresp-p-score">${p.score}<span class="allresp-p-max">/5</span></span>`;
+}
+
+// One line per participant who answered question qn (score or "can't answer").
+function buildQuestionAnswersRows(rResp, qn) {
+  return rResp.map(r => {
+    const p = parseAnswer(r.answers?.[qn]);
+    if (!p) return '';
+    const name = fullName(r);
+    return `<div class="allresp-p-row" data-name="${escapeHtml(name)}">
+      <span class="allresp-p-alias">${escapeHtml(name)}</span>
+      ${answerBadge(p)}
+      ${p.comment ? `<span class="allresp-p-comment">${escapeHtml(p.comment)}</span>` : ''}
+    </div>`;
+  }).join('');
+}
+
+// Questions a participant commented on (with their answer), in questionnaire order.
+function commentedAnswers(r) {
+  return Qs
+    .map(q => ({ q, p: parseAnswer(r.answers?.[q.n]) }))
+    .filter(x => x.p && x.p.comment);
+}
+
+function commentBlockHtml({ q, p }, cat) {
+  const resp = p.na
+    ? `<span class="comment-resp comment-resp-na">${escapeHtml(t('results.na'))}</span>`
+    : `<span class="comment-resp">${p.score}/5 &middot; ${escapeHtml(scoreLabel(p.score))}</span>`;
+  return `<div class="comment-block">
+    <div class="comment-q">Q${q.n} &mdash; ${escapeHtml(cat[q.cat] || q.cat)}: "${escapeHtml(qText(q))}"</div>
+    <div class="comment-text">${resp} ${escapeHtml(p.comment)}</div>
+  </div>`;
 }
 
 
-function buildAllResponsesBlock(rResp, aliasMap) {
+function buildAllResponsesBlock(rResp) {
   if (!rResp.length) return '';
   const cat = getCat();
   const answeredNums = new Set();
@@ -99,7 +142,7 @@ function buildAllResponsesBlock(rResp, aliasMap) {
   const activeQs = Qs.filter(q => answeredNums.has(q.n));
   if (!activeQs.length) return '';
 
-  const aliases = rResp.map((r, i) => aliasMap[`${r.first_name} ${r.last_name}`] || `Participant ${i + 1}`);
+  const names = [...new Set(rResp.map(fullName))].sort((a, b) => a.localeCompare(b));
 
   const filterHtml = `
     <div class="allresp-filter no-print">
@@ -112,7 +155,7 @@ function buildAllResponsesBlock(rResp, aliasMap) {
             <input type="checkbox" id="allresp-select-all" checked onchange="toggleAllAllresp(this)"> Tous
           </label>
           <div class="allresp-dropdown-sep"></div>
-          ${aliases.map(a => `<label><input type="checkbox" class="allresp-alias-check" value="${escapeHtml(a)}" checked onchange="filterAllresp()"> ${escapeHtml(a)}</label>`).join('')}
+          ${names.map(a => `<label><input type="checkbox" class="allresp-alias-check" value="${escapeHtml(a)}" checked onchange="filterAllresp()"> ${escapeHtml(a)}</label>`).join('')}
         </div>
       </div>
     </div>`;
@@ -121,18 +164,7 @@ function buildAllResponsesBlock(rResp, aliasMap) {
     const qs = activeQs.filter(q => q.cat === catKey);
     if (!qs.length) return '';
     const qBlocks = qs.map(q => {
-      const pRows = rResp.map((r, i) => {
-        const alias = aliases[i];
-        const a = r.answers?.[q.n];
-        const score = a && typeof a === 'object' ? a.score : (typeof a === 'number' ? a : null);
-        const comment = a && typeof a === 'object' && a.comment ? a.comment.trim() : '';
-        if (score === null) return '';
-        return `<div class="allresp-p-row" data-alias="${escapeHtml(alias)}">
-          <span class="allresp-p-alias">${alias}</span>
-          <span class="allresp-p-score">${score}<span class="allresp-p-max">/5</span></span>
-          ${comment ? `<span class="allresp-p-comment">${escapeHtml(comment)}</span>` : ''}
-        </div>`;
-      }).join('');
+      const pRows = buildQuestionAnswersRows(rResp, q.n);
       return `<div class="allresp-q-block">
         <div class="allresp-q-text"><span class="allresp-q-num">${q.n}.</span> ${escapeHtml(qText(q))}</div>
         ${pRows}
@@ -158,7 +190,7 @@ function buildAllResponsesBlock(rResp, aliasMap) {
   </div>`;
 }
 
-function buildTopBottomSection(qStats) {
+function buildTopBottomSection(qStats, rResp) {
   const cat = getCat();
   const cols = Object.keys(CAT).map(catKey => {
     const statsMap = Object.fromEntries(
@@ -178,11 +210,15 @@ function buildTopBottomSection(qStats) {
     }
 
     const rows = catList.map(s => `
-      <div class="topbot-q-row" draggable="true" data-qn="${s.q.n}" data-cat="${catKey}" data-avg="${s.avg.toFixed(2)}" data-delta="${s.delta.toFixed(2)}">
+      <div class="topbot-q-row" draggable="true" data-qn="${s.q.n}" data-cat="${catKey}" data-avg="${s.avg.toFixed(2)}" data-delta="${s.delta.toFixed(2)}" onclick="toggleTopbotAnswers(event, this)">
         <span class="topbot-drag-handle no-print">⠿</span>
+        <span class="topbot-chevron no-print">▶</span>
         <span class="topbot-text">${escapeHtml(qText(s.q))}</span>
         <span class="topbot-avg">${s.avg.toFixed(1)}</span>
         <span class="topbot-delta">Δ ${s.delta.toFixed(2)}</span>
+        <div class="topbot-answers no-print" style="display:none">
+          ${buildQuestionAnswersRows(rResp, s.q.n) || `<div class="text-sm" style="color:var(--ink3)">${t('results.no_answers')}</div>`}
+        </div>
       </div>`).join('');
 
     return `<div class="topbot-cat" data-cat="${catKey}">
@@ -345,7 +381,6 @@ function renderResults() {
   const cSc = cRound ? calcScores(cResp) : null;
   const dispersion = calcDispersion(rResp);
   const qStats = calcQuestionStats(rResp);
-  const aliasMap = buildAliasMap(rResp);
   const vals = Object.values(sc).filter(v => v !== null);
   const ov = vals.length ? (vals.reduce((a, b) => a + b, 0) / vals.length) : 0;
 
@@ -426,7 +461,7 @@ function renderResults() {
     </div>
   </div>
 
-  ${buildTopBottomSection(qStats)}
+  ${buildTopBottomSection(qStats, rResp)}
 
   <div class="pyramid-pdf-embed"></div>
 
@@ -438,33 +473,33 @@ function renderResults() {
         <button class="btn btn-outline btn-sm" onclick="exportPagePDF()">${t('results.export_pdf')}</button>
         <button class="btn btn-outline btn-sm" onclick="exportCSV()">${t('results.export_csv')}</button>
         <button class="btn btn-outline btn-sm" onclick="fetchResults()">${t('results.refresh')}</button>
+        <button class="btn btn-outline btn-sm" id="export-all-btn" onclick="exportAllParticipantsPDF()" ${rResp.length ? '' : 'disabled'}>${t('results.export_all')}</button>
       </div>
     </div>
     <div style="overflow-x:auto">
       <table class="responses-table">
-        <thead><tr><th>#</th><th>${t('results.participant')}</th><th>${t('results.date')}</th>${Object.values(cat).map(l => `<th>${l}</th>`).join('')}<th>${t('results.avg')}</th><th>${t('results.notes')}</th></tr></thead>
+        <thead><tr><th>#</th><th>${t('results.participant')}</th><th>${t('results.date')}</th>${Object.values(cat).map(l => `<th>${l}</th>`).join('')}<th>${t('results.avg')}</th><th>${t('results.actions')}</th></tr></thead>
         <tbody>
           ${rResp.map((r, i) => {
             const rs = calcScores([r]);
             const v2 = Object.values(rs).filter(v => v !== null);
             const ov2 = v2.length ? (v2.reduce((a, b) => a + b, 0) / v2.length) : null;
-            const alias = aliasMap[`${r.first_name} ${r.last_name}`] || `Participant ${i + 1}`;
-            const comments = Object.entries(r.answers || {})
-              .filter(([, a]) => a && typeof a === 'object' && a.comment && a.comment.trim())
-              .map(([qn, a]) => ({ q: Qs.find(q => q.n === Number(qn)), text: a.comment.trim() }))
-              .filter(c => c.q);
+            const comments = commentedAnswers(r);
             const rowId = 'comments-' + r.id;
             return `<tr>
               <td style="color:var(--ink3)">${i + 1}</td>
-              <td style="font-weight:500">${escapeHtml(alias)} <button class="info-btn no-print" onclick="showResponseInfo('${r.id}')" title="Response details">&#9432;</button></td>
+              <td style="font-weight:500">${escapeHtml(fullName(r))} <button class="info-btn no-print" onclick="showResponseInfo('${r.id}')" title="Response details">&#9432;</button></td>
               <td style="color:var(--ink3)">${new Date(r.submitted_at).toLocaleDateString()}</td>
               ${Object.keys(cat).map(catKey => { const v = rs[catKey]; return `<td><span class="score-pill ${v !== null ? 'score-' + Math.round(v) : ''}">${v !== null ? v.toFixed(1) : '-'}</span></td>`; }).join('')}
               <td><strong>${ov2 !== null ? ov2.toFixed(2) : '-'}</strong></td>
-              <td><button class="btn-comments ${comments.length ? 'has-comments' : ''}" onclick="toggleComments('${rowId}')" ${!comments.length ? 'disabled' : ''}>${comments.length ? '&#128172; ' + comments.length : '-'}</button></td>
+              <td><div class="row-actions">
+                <button class="btn-comments ${comments.length ? 'has-comments' : ''}" onclick="toggleComments('${rowId}')" ${!comments.length ? 'disabled' : ''}>${comments.length ? '&#128172; ' + comments.length : '-'}</button>
+                <button class="btn-comments btn-pdf no-print" onclick="exportParticipantPDF('${r.id}', this)" title="${escapeHtml(t('results.export_one'))}">${PDF_ICON} PDF</button>
+              </div></td>
             </tr>
             <tr class="comments-row" id="${rowId}" style="display:none">
-              <td colspan="${7 + Object.keys(cat).length}">
-                ${comments.map(c => `<div class="comment-block"><div class="comment-q">Q${c.q.n} &mdash; ${escapeHtml(cat[c.q.cat] || c.q.cat)}: "${escapeHtml(qText(c.q))}"</div><div class="comment-text">${escapeHtml(c.text)}</div></div>`).join('')}
+              <td colspan="${5 + Object.keys(cat).length}">
+                ${comments.map(c => commentBlockHtml(c, cat)).join('')}
               </td>
             </tr>`;
           }).join('')}
@@ -472,7 +507,7 @@ function renderResults() {
       </table>
     </div>
   </div>
-  ${buildAllResponsesBlock(rResp, aliasMap)}
+  ${buildAllResponsesBlock(rResp)}
 
 `;
   initQuestionsOrderDrag();
@@ -507,8 +542,8 @@ window.toggleAllrespDropdown = function(e) {
 window.filterAllresp = function() {
   const checks = [...document.querySelectorAll('.allresp-alias-check')];
   const selected = new Set(checks.filter(c => c.checked).map(c => c.value));
-  document.querySelectorAll('.allresp-p-row').forEach(row => {
-    row.style.display = selected.has(row.dataset.alias) ? '' : 'none';
+  document.querySelectorAll('#allresp-body .allresp-p-row').forEach(row => {
+    row.style.display = selected.has(row.dataset.name) ? '' : 'none';
   });
   const lbl = document.getElementById('allresp-filter-label');
   const allCheck = document.getElementById('allresp-select-all');
@@ -519,6 +554,18 @@ window.filterAllresp = function() {
 window.toggleAllAllresp = function(cb) {
   document.querySelectorAll('.allresp-alias-check').forEach(c => { c.checked = cb.checked; });
   window.filterAllresp();
+};
+
+window.toggleTopbotAnswers = function(e, row) {
+  // Clicks inside the opened answers panel or on the drag handle don't toggle.
+  if (e.target.closest('.topbot-answers') || e.target.closest('.topbot-drag-handle')) return;
+  const panel = row.querySelector('.topbot-answers');
+  if (!panel) return;
+  const open = panel.style.display === 'none';
+  panel.style.display = open ? '' : 'none';
+  row.classList.toggle('open', open);
+  const chev = row.querySelector('.topbot-chevron');
+  if (chev) chev.textContent = open ? '▼' : '▶';
 };
 
 window.sortTopbotCat = function(catKey, sortBy) {
@@ -618,15 +665,12 @@ window.exportCSV = function () {
   const cat = getCat();
   const catKeys = Object.keys(cat);
   const headers = [t('results.participant'), t('results.date'), ...Object.values(cat), t('results.avg')];
-  const aliasMap = buildAliasMap(rRound.responses);
-
-  const rows = rRound.responses.map((r, i) => {
+  const rows = rRound.responses.map(r => {
     const rs = calcScores([r]);
     const vals = Object.values(rs).filter(v => v !== null);
     const avg = vals.length ? vals.reduce((a, b) => a + b, 0) / vals.length : null;
-    const alias = aliasMap[`${r.first_name} ${r.last_name}`] || `Participant ${i + 1}`;
     return [
-      `"${alias}"`,
+      `"${fullName(r).replace(/"/g, '""')}"`,
       new Date(r.submitted_at).toLocaleDateString(),
       ...catKeys.map(catKey => rs[catKey] !== null ? rs[catKey].toFixed(2) : ''),
       avg !== null ? avg.toFixed(2) : '',
@@ -655,10 +699,7 @@ window.showResponseInfo = function (id) {
   const roundLabel = r.rounds ? r.rounds.label : 'Unknown';
   const submittedAt = new Date(r.submitted_at).toLocaleString();
 
-  const comments = Object.entries(r.answers || {})
-    .filter(([, a]) => a && typeof a === 'object' && a.comment && a.comment.trim())
-    .map(([qn, a]) => ({ q: Qs.find(q => q.n === Number(qn)), text: a.comment.trim() }))
-    .filter(c => c.q);
+  const comments = commentedAnswers(r);
 
   const scoreRows = Object.keys(cat).map(catKey => {
     const v = scores[catKey];
@@ -669,7 +710,7 @@ window.showResponseInfo = function (id) {
   }).join('');
 
   const commentsHtml = comments.length
-    ? comments.map(c => `<div class="comment-block"><div class="comment-q">Q${c.q.n} &mdash; ${escapeHtml(cat[c.q.cat] || c.q.cat)}: "${escapeHtml(qText(c.q))}"</div><div class="comment-text">${escapeHtml(c.text)}</div></div>`).join('')
+    ? comments.map(c => commentBlockHtml(c, cat)).join('')
     : `<div class="text-sm" style="color:var(--ink3)">${t('results.no_comments')}</div>`;
 
   let overlay = document.getElementById('info-overlay');
@@ -928,5 +969,228 @@ window.exportPyramidPDF = function () {
     alert(t('alert.export_failed') + e.message);
   } finally {
     if (btn) { btn.disabled = false; btn.textContent = t('results.export_pdf'); }
+  }
+};
+
+// ── Individual participant PDF export ────────────────────────────────────────
+// Real PDF files (not window.print) so several can be bundled into a zip.
+// Libraries are loaded lazily from the CDN, same approach as the Supabase SDK.
+
+let _jsPDFPromise = null;
+let _JSZipPromise = null;
+
+function loadJsPDF() {
+  if (!_jsPDFPromise) {
+    _jsPDFPromise = import('https://cdn.jsdelivr.net/npm/jspdf@2.5.2/+esm')
+      .then(m => m.jsPDF || m.default)
+      .catch(e => { _jsPDFPromise = null; throw e; });
+  }
+  return _jsPDFPromise;
+}
+
+function loadJSZip() {
+  if (!_JSZipPromise) {
+    _JSZipPromise = import('https://cdn.jsdelivr.net/npm/jszip@3.10.1/+esm')
+      .then(m => m.default)
+      .catch(e => { _JSZipPromise = null; throw e; });
+  }
+  return _JSZipPromise;
+}
+
+// jsPDF built-in fonts only cover Latin-1: map common typographic chars, drop the rest.
+function pdfText(s) {
+  return String(s ?? '')
+    .replace(/[‘’‚′]/g, "'")
+    .replace(/[“”„″]/g, '"')
+    .replace(/[–—−]/g, '-')
+    .replace(/…/g, '...')
+    .replace(/[   ]/g, ' ')
+    .replace(/Œ/g, 'OE').replace(/œ/g, 'oe')
+    .replace(/[^\x00-\xFF]/g, '');
+}
+
+function slug(s) {
+  return String(s || '')
+    .normalize('NFD').replace(/[̀-ͯ]/g, '')
+    .replace(/[^a-zA-Z0-9]+/g, '-').replace(/^-+|-+$/g, '')
+    .toLowerCase() || 'x';
+}
+
+function hexToRgb(hex) {
+  return [1, 3, 5].map(i => parseInt(hex.slice(i, i + 2), 16));
+}
+
+function participantPdfName(r) {
+  const round = r.rounds ? r.rounds.label : '';
+  return `teampulse-${slug(round)}-${slug(r.first_name)}-${slug(r.last_name)}.pdf`;
+}
+
+function buildParticipantPdf(jsPDF, r) {
+  const doc = new jsPDF({ unit: 'mm', format: 'a4' });
+  const cat = getCat();
+  const PW = doc.internal.pageSize.getWidth();
+  const PH = doc.internal.pageSize.getHeight();
+  const M = 15;
+  const W = PW - 2 * M;
+  let y = 0;
+
+  const ensure = h => { if (y + h > PH - M) { doc.addPage(); y = M; } };
+  const lines = (txt, w) => doc.splitTextToSize(pdfText(txt), w);
+
+  // Top bar
+  doc.setFillColor(244, 217, 59);
+  doc.rect(0, 0, PW, 14, 'F');
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.setTextColor(26, 26, 26);
+  doc.text('TeamPulse', M, 9);
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(90, 85, 70);
+  doc.text(pdfText(t('results.health_assessment')).toUpperCase(), PW - M, 9, { align: 'right' });
+  y = 26;
+
+  // Identity
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(20); doc.setTextColor(26, 26, 26);
+  doc.text(pdfText(fullName(r)), M, y);
+  y += 7;
+  const teamName = r.rounds && r.rounds.teams ? r.rounds.teams.name : '';
+  const roundLabel = r.rounds ? r.rounds.label : '';
+  doc.setFont('helvetica', 'normal'); doc.setFontSize(10); doc.setTextColor(106, 101, 91);
+  doc.text(pdfText([teamName, roundLabel, new Date(r.submitted_at).toLocaleDateString()].filter(Boolean).join('  ·  ')), M, y);
+  y += 5;
+  doc.setDrawColor(232, 227, 216); doc.line(M, y, PW - M, y);
+  y += 8;
+
+  // Scores per dimension
+  const scores = calcScores([r]);
+  const valid = Object.values(scores).filter(v => v !== null);
+  const overall = valid.length ? valid.reduce((a, b) => a + b, 0) / valid.length : null;
+  doc.setFont('helvetica', 'bold'); doc.setFontSize(11); doc.setTextColor(26, 26, 26);
+  doc.text(pdfText(t('results.scores')), M, y);
+  y += 6;
+  doc.setFontSize(10);
+  Object.keys(cat).forEach(catKey => {
+    const v = scores[catKey];
+    doc.setFillColor(...hexToRgb(COL[catKey]));
+    doc.circle(M + 1.5, y - 1.2, 1.3, 'F');
+    doc.setFont('helvetica', 'normal'); doc.setTextColor(26, 26, 26);
+    doc.text(pdfText(cat[catKey]), M + 5, y);
+    doc.setFont('helvetica', 'bold');
+    doc.text(v !== null ? `${v.toFixed(2)} / 5` : '-', M + 80, y, { align: 'right' });
+    y += 6;
+  });
+  doc.setDrawColor(232, 227, 216); doc.line(M, y - 3, M + 80, y - 3);
+  doc.setFont('helvetica', 'bold');
+  doc.text(pdfText(t('results.overall')), M + 5, y + 2);
+  doc.text(overall !== null ? `${overall.toFixed(2)} / 5` : '-', M + 80, y + 2, { align: 'right' });
+  y += 12;
+
+  // Answers grouped by dimension
+  Object.keys(cat).forEach(catKey => {
+    const items = Qs
+      .filter(q => q.cat === catKey)
+      .map(q => ({ q, p: parseAnswer(r.answers?.[q.n]) }))
+      .filter(x => x.p);
+    if (!items.length) return;
+
+    ensure(16);
+    doc.setFillColor(...hexToRgb(COL[catKey]));
+    doc.rect(M, y - 4, 1.2, 5.5, 'F');
+    doc.setFont('helvetica', 'bold'); doc.setFontSize(12); doc.setTextColor(...hexToRgb(COL[catKey]));
+    doc.text(pdfText(cat[catKey]).toUpperCase(), M + 4, y);
+    y += 7;
+
+    items.forEach(({ q, p }) => {
+      doc.setFontSize(10);
+      doc.setFont('helvetica', 'bold');
+      const qLines = lines(`Q${q.n}. ${qText(q)}`, W);
+      doc.setFont('helvetica', 'italic'); doc.setFontSize(9);
+      const cLines = p.comment ? lines(`${t('results.comment')} : ${p.comment}`, W - 4) : [];
+      const h = qLines.length * 4.6 + 5.5 + cLines.length * 4.2 + 4;
+      ensure(Math.min(h, 60));
+
+      doc.setFont('helvetica', 'bold'); doc.setFontSize(10); doc.setTextColor(26, 26, 26);
+      qLines.forEach(l => { ensure(5); doc.text(l, M, y); y += 4.6; });
+
+      ensure(6);
+      doc.setFont('helvetica', 'normal'); doc.setFontSize(9.5);
+      if (p.na) {
+        doc.setTextColor(192, 57, 43);
+        doc.text(pdfText(`${t('results.response')} : ${t('results.na')}`), M + 4, y);
+      } else {
+        doc.setTextColor(26, 26, 26);
+        doc.text(pdfText(`${t('results.response')} : ${p.score}/5 - ${scoreLabel(p.score)}`), M + 4, y);
+      }
+      y += 5.5;
+
+      if (cLines.length) {
+        doc.setFont('helvetica', 'italic'); doc.setFontSize(9); doc.setTextColor(90, 85, 80);
+        cLines.forEach(l => { ensure(4.5); doc.text(l, M + 4, y); y += 4.2; });
+      }
+      y += 4;
+    });
+    y += 3;
+  });
+
+  // Footer: page numbers
+  const n = doc.getNumberOfPages();
+  for (let i = 1; i <= n; i++) {
+    doc.setPage(i);
+    doc.setFont('helvetica', 'normal'); doc.setFontSize(8); doc.setTextColor(163, 157, 143);
+    doc.text(pdfText(`${fullName(r)}  ·  ${i} / ${n}`), PW - M, PH - 8, { align: 'right' });
+  }
+  return doc;
+}
+
+function downloadBlob(blob, filename) {
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function currentRoundResponses() {
+  return state.allResponses.filter(r => r.rounds && r.rounds.id === state.rRoundId);
+}
+
+window.exportParticipantPDF = async function (id, btn) {
+  const r = state.allResponses.find(x => x.id === id);
+  if (!r) return;
+  const label = btn ? btn.innerHTML : '';
+  if (btn) { btn.disabled = true; btn.textContent = '...'; }
+  try {
+    const jsPDF = await loadJsPDF();
+    buildParticipantPdf(jsPDF, r).save(participantPdfName(r));
+  } catch (e) {
+    alert(t('alert.export_failed') + e.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = label; }
+  }
+};
+
+window.exportAllParticipantsPDF = async function () {
+  const responses = currentRoundResponses();
+  if (!responses.length) return;
+  const btn = document.getElementById('export-all-btn');
+  if (btn) { btn.disabled = true; btn.textContent = t('results.exporting'); }
+  try {
+    const [jsPDF, JSZip] = await Promise.all([loadJsPDF(), loadJSZip()]);
+    const zip = new JSZip();
+    const used = new Set();
+    responses.forEach(r => {
+      let name = participantPdfName(r);
+      for (let i = 2; used.has(name); i++) name = participantPdfName(r).replace(/\.pdf$/, `-${i}.pdf`);
+      used.add(name);
+      zip.file(name, buildParticipantPdf(jsPDF, r).output('arraybuffer'));
+    });
+    const blob = await zip.generateAsync({ type: 'blob' });
+    const r0 = responses[0];
+    const team = r0.rounds && r0.rounds.teams ? r0.rounds.teams.name : 'team';
+    downloadBlob(blob, `teampulse-${slug(team)}-${slug(r0.rounds.label)}-${new Date().toISOString().slice(0, 10)}.zip`);
+  } catch (e) {
+    alert(t('alert.export_failed') + e.message);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = t('results.export_all'); }
   }
 };

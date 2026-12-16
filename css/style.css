@@ -140,6 +140,11 @@ input:focus,select:focus,textarea:focus{border-color:var(--accent);box-shadow:0 
 .scale-btn.selected{background:var(--accent);border-color:var(--accent);color:#fff;}
 .scale-labels{display:flex;justify-content:space-between;margin-top:6px;}
 .scale-label{font-size:11px;color:var(--ink3);}
+.na-row{display:flex;justify-content:center;margin-top:12px;}
+.na-btn{background:none;border:1.5px dashed var(--border);border-radius:var(--radius-sm);padding:8px 14px;font-family:var(--font-body);font-size:13px;color:var(--ink3);cursor:pointer;transition:all 0.12s;}
+.na-btn:hover{border-color:var(--ink3);color:var(--ink);}
+.na-btn.selected{border-style:solid;border-color:var(--ink2);background:var(--surface2);color:var(--ink);font-weight:600;}
+.na-hint{font-size:12px;color:var(--red);margin-top:6px;}
 .q-comment{margin-top:1.25rem;}
 .q-comment label{font-size:12px;font-weight:600;color:var(--ink3);display:block;margin-bottom:6px;text-transform:uppercase;letter-spacing:0.04em;}
 .survey-nav{display:flex;justify-content:space-between;align-items:center;margin-top:1.5rem;}
@@ -178,9 +183,14 @@ input:focus,select:focus,textarea:focus{border-color:var(--accent);box-shadow:0 
 .comment-block:last-child{margin-bottom:0;}
 .comment-q{font-size:11px;color:var(--ink3);margin-bottom:2px;}
 .comment-text{font-size:13px;color:var(--ink);line-height:1.5;}
+.comment-resp{display:inline-block;font-size:11px;font-weight:700;background:var(--surface);border:1px solid var(--border);border-radius:4px;padding:1px 6px;margin-right:6px;white-space:nowrap;}
+.comment-resp-na{color:var(--red);}
 .btn-comments{background:none;border:1px solid var(--border);border-radius:4px;padding:2px 8px;font-size:11px;font-weight:600;cursor:pointer;color:var(--ink2);white-space:nowrap;}
 .btn-comments:hover{background:var(--surface2);}
 .btn-comments.has-comments{color:var(--accent-strong);border-color:var(--accent);background:var(--accent-bg);}
+.row-actions{display:flex;flex-direction:column;align-items:flex-start;gap:4px;}
+.btn-pdf{display:inline-flex;align-items:center;gap:4px;}
+.btn-pdf .pdf-icon{color:var(--red);flex-shrink:0;}
 .score-pill{display:inline-block;width:30px;text-align:center;padding:2px 0;border-radius:4px;font-weight:600;font-size:12px;}
 .score-5{background:var(--green-bg);color:var(--green)}.score-4{background:var(--accent-bg);color:var(--accent-strong)}
 .score-3{background:#FCF4D6;color:#9A7B0E}.score-2{background:var(--amber-bg);color:var(--amber)}
@@ -291,7 +301,10 @@ input:focus,select:focus,textarea:focus{border-color:var(--accent);box-shadow:0 
 .topbot-sort-btn{background:none;border:1px solid var(--border);border-radius:4px;padding:2px 6px;font-size:11px;cursor:pointer;color:var(--ink3);font-family:inherit;transition:all 0.12s;line-height:1;}
 .topbot-sort-btn.active{background:var(--surface2);color:var(--ink);border-color:var(--ink3);}
 .topbot-sort-btn:hover{color:var(--ink);}
-.topbot-q-row{display:flex;align-items:baseline;gap:10px;padding:5px 0;border-bottom:1px solid var(--border2);cursor:default;}
+.topbot-q-row{display:flex;flex-wrap:wrap;align-items:baseline;gap:10px;padding:5px 0;border-bottom:1px solid var(--border2);cursor:pointer;}
+.topbot-q-row:hover .topbot-text{color:var(--accent-strong);}
+.topbot-chevron{font-size:9px;color:var(--ink3);flex-shrink:0;width:10px;}
+.topbot-answers{flex-basis:100%;margin:4px 0 6px 34px;padding:8px 10px;background:var(--surface2);border-radius:var(--radius-sm);cursor:default;}
 .topbot-q-row:last-child{border-bottom:none;}
 .topbot-q-row.dragging{opacity:0.35;}
 .topbot-q-row.drag-over{border-top:2px solid var(--accent);}
@@ -326,6 +339,7 @@ input:focus,select:focus,textarea:focus{border-color:var(--accent);box-shadow:0 
 .allresp-p-row{display:flex;align-items:baseline;gap:0.75rem;padding:2px 0;font-size:12px;}
 .allresp-p-alias{color:var(--ink2);min-width:110px;flex-shrink:0;font-weight:500;}
 .allresp-p-score{font-weight:700;color:var(--ink);flex-shrink:0;}
+.allresp-p-na{color:var(--red);font-size:11px;}
 .allresp-p-max{font-weight:400;color:var(--ink3);font-size:10px;}
 .allresp-p-comment{color:var(--ink);font-style:italic;line-height:1.4;}
 

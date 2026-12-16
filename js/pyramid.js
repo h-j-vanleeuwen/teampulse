@@ -29,6 +29,19 @@ function isWeak(status) {
 }
 
 /**
+ * Normalises one stored answer into { score, na, comment }, or null if unanswered.
+ * Formats : legacy 3, current {score: 3, comment}, "can't answer" {score: null, na: true, comment}.
+ */
+export function parseAnswer(a) {
+  if (a === undefined || a === null) return null;
+  if (typeof a !== 'object') return { score: Number(a), na: false, comment: '' };
+  const na = !!a.na;
+  const score = !na && a.score !== undefined && a.score !== null ? Number(a.score) : null;
+  if (!na && score === null) return null;
+  return { score, na, comment: (a.comment || '').trim() };
+}
+
+/**
  * Averages answers per Lencioni category for a set of responses.
  * Pure function : data in (responses with .answers), data out (avg score per category).
  * Handles both answer formats : legacy {42: 3} and current {42: {score: 3, comment}}.

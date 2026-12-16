@@ -146,7 +146,9 @@ function renderSvQ(el, activeQs) {
   const q = activeQs[state.sv.step];
   const ans = state.sv.answers[q.n] || {};
   const score = ans.score;
+  const na = !!ans.na;
   const comment = ans.comment || '';
+  const answered = na || (score !== undefined && score !== null);
   const pct = (state.sv.step / activeQs.length * 100).toFixed(0);
   el.innerHTML = `
   <div class="survey-progress">
@@ -158,14 +160,18 @@ function renderSvQ(el, activeQs) {
     <div class="q-body">${q.text}</div>
     <div class="scale-row">${[1, 2, 3, 4, 5].map(v => `<button class="scale-btn ${score === v ? 'selected' : ''}" onclick="setScore(${q.n},${v})">${v}</button>`).join('')}</div>
     <div class="scale-labels"><span class="scale-label">${t('survey.never')}</span><span class="scale-label">${t('survey.rarely')}</span><span class="scale-label">${t('survey.occasionally')}</span><span class="scale-label">${t('survey.mostofthetime')}</span><span class="scale-label">${t('survey.always')}</span></div>
+    <div class="na-row">
+      <button class="na-btn ${na ? 'selected' : ''}" onclick="setNA(${q.n})">${t('survey.na')}</button>
+    </div>
     <div class="q-comment">
-      <label>${t('survey.comment_label')}</label>
-      <textarea id="q-comment-${q.n}" placeholder="${t('survey.comment_placeholder')}">${comment}</textarea>
+      <label>${na ? t('survey.na_comment_label') : t('survey.comment_label')}</label>
+      <textarea id="q-comment-${q.n}" placeholder="${na ? t('survey.na_comment_placeholder') : t('survey.comment_placeholder')}">${escapeHtml(comment)}</textarea>
+      ${na ? `<div class="na-hint" id="na-hint" style="display:none">${t('survey.na_comment_required')}</div>` : ''}
     </div>
   </div>
   <div class="survey-nav">
     <button class="btn btn-outline btn-sm" onclick="svBack()">${t('survey.back')}</button>
-    <button class="btn btn-primary btn-sm" id="nxt" onclick="svNext(${activeQs.length})" ${score === undefined ? 'disabled' : ''}>
+    <button class="btn btn-primary btn-sm" id="nxt" onclick="svNext(${activeQs.length})" ${answered ? '' : 'disabled'}>
       ${state.sv.step === activeQs.length - 1 ? t('survey.submit') : t('survey.next')}
     </button>
   </div>`;
@@ -219,14 +225,30 @@ window.beginQuestions = function () {
 
 window.setScore = function (qn, val) {
   if (!state.sv.answers[qn]) state.sv.answers[qn] = {};
+  const wasNA = !!state.sv.answers[qn].na;
   state.sv.answers[qn].score = val;
+  delete state.sv.answers[qn].na;
   const commentEl = document.getElementById('q-comment-' + qn);
   if (commentEl) state.sv.answers[qn].comment = commentEl.value;
+  // Leaving the "can't answer" mode changes the comment label: re-render.
+  if (wasNA) { renderSurvey(); return; }
   document.querySelectorAll('.scale-row .scale-btn').forEach((btn, idx) => {
     btn.classList.toggle('selected', idx + 1 === val);
   });
   const nextBtn = document.getElementById('nxt');
   if (nextBtn) nextBtn.disabled = false;
+};
+
+// "I can't answer this question": no score, comment becomes mandatory.
+window.setNA = function (qn) {
+  saveCurrentComment();
+  if (!state.sv.answers[qn]) state.sv.answers[qn] = {};
+  const a = state.sv.answers[qn];
+  if (a.na) { delete a.na; delete a.score; }
+  else { a.na = true; a.score = null; }
+  renderSurvey();
+  const c = document.getElementById('q-comment-' + qn);
+  if (c && a.na) c.focus();
 };
 
 window.svBack = function () {
@@ -238,6 +260,14 @@ window.svBack = function () {
 window.svNext = async function (total) {
   saveCurrentComment();
   const activeQs = getQs().filter(q => state.sv.round.questions.includes(q.n));
+  const cur = activeQs[state.sv.step];
+  const curAns = cur && state.sv.answers[cur.n];
+  if (curAns?.na && !(curAns.comment || '').trim()) {
+    document.getElementById('q-comment-' + cur.n)?.classList.add('input-error');
+    const hint = document.getElementById('na-hint');
+    if (hint) hint.style.display = '';
+    return;
+  }
   if (state.sv.step < activeQs.length - 1) { state.sv.step++; renderSurvey(); return; }
 
   const btn = document.getElementById('nxt');
@@ -249,7 +279,7 @@ window.svNext = async function (total) {
       const categories = state.sv.round.emailCategories;
       const catLabel = getCat();
       const answers = getQs()
-        .filter(q => categories.includes(q.cat) && state.sv.answers[q.n]?.score !== undefined)
+        .filter(q => categories.includes(q.cat) && typeof state.sv.answers[q.n]?.score === 'number')
         .map(q => ({
           cat: q.cat,
           catLabel: catLabel[q.cat],
